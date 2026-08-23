@@ -149,6 +149,24 @@ export async function fetchLeads(period = '7d', type?: string): Promise<LeadRow[
   return res.json();
 }
 
+export interface AttributionChannel {
+  channel: string;
+  visitors: number;
+  sources: { label: string; visitors: number }[];
+}
+
+export interface AttributionSummary {
+  total: number;
+  channels: AttributionChannel[];
+}
+
+export async function fetchAttributionSummary(period = '7d'): Promise<AttributionSummary> {
+  const params = dateRangeParams(period);
+  const res = await fetch(`${apiBase()}/api/attribution-summary?${params}`, { headers: adminHeaders(), cache: 'no-store' });
+  if (!res.ok) return { total: 0, channels: [] };
+  return res.json();
+}
+
 export async function fetchSiteLeads(id: string, period = '7d', type?: string): Promise<LeadRow[]> {
   const params = dateRangeParams(period);
   if (type) params.set('type', type);

@@ -3,6 +3,7 @@ import { and, desc, eq, gte, lte, sql } from 'drizzle-orm';
 import { dailyStats, type Db } from '@deep2k/db';
 import { z } from 'zod';
 import { summaryCache } from '../summaryCache.js';
+import { classifyChannel } from '../lib/channel.js';
 
 const RangeQuery = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -173,6 +174,56 @@ export function statsRouter(db: Db): Router {
     res.json(rows);
     } catch (err) {
       console.error('[sites-summary] db error:', err);
+      res.status(500).json({ error: 'db error' });
+    }
+  });
+
+  // First-touch attribution rolled up into UTM-aware channels across all sites.
+  router.get('/attribution-summary', async (req: Request, res: Response) => {
+    const q = RangeQuery.safeParse(req.query);
+    if (!q.success) { res.status(400).json({ error: 'invalid query' }); return; }
+
+    try {
+      const conds = [];
+      if (q.data.from) conds.push(sql`created_at >= ${q.data.from}`);
+      if (q.data.to) conds.push(sql`created_at <= ${`${q.data.to}T23:59:59Z`}`);
+      const where = conds.length ? sql`WHERE ${sql.join(conds, sql` AND `)}` : sql``;
+
+      const result = await db.execute(sql`
+        SELECT source, medium, campaign, COUNT(*)::int AS visitors
+        FROM attributions
+        ${where}
+        GROUP BY source, medium, campaign
+      `);
+
+      type Row = { source: string; medium: string; campaign: string; visitors: number };
+      const rows = result.rows as unknown as Row[];
+
+      // Roll up (source, medium, campaign) tuples into channels.
+      const channelMap: Record<string, { visitors: number; sources: Record<string, number> }> = {};
+      let total = 0;
+      for (const r of rows) {
+        const channel = classifyChannel(r.source, r.medium);
+        const label = r.campaign ? `${r.source} · ${r.campaign}` : r.source;
+        if (!channelMap[channel]) channelMap[channel] = { visitors: 0, sources: {} };
+        channelMap[channel]!.visitors += r.visitors;
+        channelMap[channel]!.sources[label] = (channelMap[channel]!.sources[label] ?? 0) + r.visitors;
+        total += r.visitors;
+      }
+
+      const channels = Object.entries(channelMap)
+        .map(([channel, data]) => ({
+          channel,
+          visitors: data.visitors,
+          sources: Object.entries(data.sources)
+            .map(([label, visitors]) => ({ label, visitors }))
+            .sort((a, b) => b.visitors - a.visitors),
+        }))
+        .sort((a, b) => b.visitors - a.visitors);
+
+      res.json({ total, channels });
+    } catch (err) {
+      console.error('[attribution-summary] db error:', err);
       res.status(500).json({ error: 'db error' });
     }
   });
