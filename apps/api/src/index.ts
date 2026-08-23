@@ -10,6 +10,7 @@ import { statsRouter } from './routes/stats.js';
 import { adminRouter } from './routes/admin.js';
 import { leadsRouter } from './routes/leads.js';
 import { webhooksRouter } from './routes/webhooks.js';
+import { attributionRouter } from './routes/attribution.js';
 import { initQueue, flush } from './queues/index.js';
 import { runAggregation } from './jobs/aggregate.js';
 import { rotateDailySalt } from './jobs/rotateSalt.js';
@@ -41,6 +42,9 @@ app.use('/api', leadsRouter(db));
 
 // Public webhook ingest (no auth — Shopify server-to-server, site UUID provides entropy)
 app.use('/api', webhooksRouter(db));
+
+// Public attribution ingest (no auth — browser-fired first-touch, site UUID in URL)
+app.use('/api', attributionRouter(db));
 
 // Admin routes (bearer token)
 app.use('/api', adminAuth(env.ADMIN_TOKEN), sitesRouter(db, env));

@@ -112,6 +112,28 @@ export const leads = pgTable(
   }),
 );
 
+// First-touch visit attribution captured client-side (UTM + referrer) on landing.
+// Independent of orders — fires on page load, so it records channel even for
+// visitors who never buy. See order-attribution-capture.liquid on the storefront.
+export const attributions = pgTable(
+  'attributions',
+  {
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    siteId: uuid('site_id').notNull().references(() => sites.id, { onDelete: 'cascade' }),
+    source: text('source').notNull().default('direct'),
+    medium: text('medium').notNull().default('none'),
+    campaign: text('campaign').notNull().default(''),
+    referrerUrl: text('referrer_url').notNull().default(''),
+    landingPage: text('landing_page').notNull().default(''),
+    shop: text('shop'),
+    capturedAt: timestamp('captured_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    siteCreatedIdx: index('attributions_site_created_idx').on(t.siteId, t.createdAt),
+  }),
+);
+
 export type Site = typeof sites.$inferSelect;
 export type NewSite = typeof sites.$inferInsert;
 export type EventRow = typeof events.$inferSelect;
