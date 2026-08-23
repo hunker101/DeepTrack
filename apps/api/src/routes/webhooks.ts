@@ -27,6 +27,11 @@ interface ShopifyCustomer {
   phone?: string;
 }
 
+interface ShopifyNoteAttribute {
+  name: string;
+  value: string;
+}
+
 interface ShopifyOrder {
   id: number;
   name: string;           // e.g. "#1001"
@@ -40,8 +45,20 @@ interface ShopifyOrder {
   shipping_address?: ShopifyAddress;
   billing_address?: ShopifyAddress;
   line_items?: ShopifyLineItem[];
+  note_attributes?: ShopifyNoteAttribute[];
   created_at?: string;
 }
+
+// Cart attributes set by order-attribution-capture.liquid arrive here as
+// note_attributes. Map the "Attribution *" ones onto flat lead fields.
+const ATTRIBUTION_FIELD_MAP: Record<string, string> = {
+  'Attribution Source': 'attr_source',
+  'Attribution Medium': 'attr_medium',
+  'Attribution Campaign': 'attr_campaign',
+  'Attribution Referrer URL': 'attr_referrer',
+  'Attribution Landing Page': 'attr_landing_page',
+  'Attribution Captured At': 'attr_captured_at',
+};
 
 export function webhooksRouter(db: Db): Router {
   const router = Router();
@@ -89,6 +106,12 @@ export function webhooksRouter(db: Db): Router {
     if (shipping.province) fields['province'] = shipping.province;
     if (shipping.zip) fields['zip'] = shipping.zip;
     if (shipping.country) fields['country'] = shipping.country;
+
+    // Fold in channel attribution carried from the storefront cart attributes.
+    for (const attr of order.note_attributes ?? []) {
+      const key = ATTRIBUTION_FIELD_MAP[attr.name];
+      if (key && attr.value) fields[key] = attr.value;
+    }
 
     // Remove empty fields
     for (const key of Object.keys(fields)) {
