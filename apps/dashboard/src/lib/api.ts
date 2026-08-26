@@ -172,6 +172,21 @@ export async function fetchAttributionSummary(period = '7d'): Promise<Attributio
   return res.json();
 }
 
+export interface ChannelsSummary {
+  totalVisitors: number;
+  channels: Record<string, number>;
+  sources: Record<string, Record<string, number>>;
+  referrers: Record<string, number>;
+}
+
+/** Network-wide acquisition channels, from the same rollups the site pages read. */
+export async function fetchChannelsSummary(period = '7d'): Promise<ChannelsSummary> {
+  const params = dateRangeParams(period);
+  const res = await fetch(`${apiBase()}/api/channels-summary?${params}`, { headers: adminHeaders(), cache: 'no-store' });
+  if (!res.ok) return { totalVisitors: 0, channels: {}, sources: {}, referrers: {} };
+  return res.json();
+}
+
 export async function fetchSiteLeads(id: string, period = '7d', type?: string): Promise<LeadRow[]> {
   const params = dateRangeParams(period);
   if (type) params.set('type', type);

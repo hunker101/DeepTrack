@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { fetchSitesSummary, fetchOverview, fetchCategories, fetchLeads, fetchAttributionSummary } from '@/lib/api';
+import { fetchSitesSummary, fetchOverview, fetchCategories, fetchLeads, fetchChannelsSummary } from '@/lib/api';
 import { TrafficChart } from '@/components/TrafficChart';
 import { SitesTable } from '@/components/SitesTable';
 import { FloatingActions } from '@/components/FloatingActions';
@@ -7,7 +7,7 @@ import { ThemeToggle } from '@/components/ThemeToggle';
 import { RotateScriptsButton } from '@/components/RotateScriptsButton';
 import { LiveVisitorCard } from '@/components/LiveVisitorCard';
 import { PeriodSelector } from '@/components/PeriodSelector';
-import { AttributionChannels } from '@/components/AttributionChannels';
+import { AcquisitionChannels } from '@/components/AcquisitionChannels';
 
 
 const COUNTRY_NAMES: Record<string, string> = {
@@ -32,7 +32,7 @@ export default async function HomePage({
     fetchOverview(effectivePeriod).catch(() => ({ totalPageviews: 0, totalVisitors: 0, siteCount: 0, daily: [] })),
     fetchCategories().catch(() => []),
     fetchLeads(effectivePeriod).catch(() => []),
-    fetchAttributionSummary(effectivePeriod).catch(() => ({ total: 0, channels: [] })),
+    fetchChannelsSummary(effectivePeriod).catch(() => ({ totalVisitors: 0, channels: {}, sources: {}, referrers: {} })),
   ]);
 
   const totalOrders = leads.filter(l => l.type === 'order').length;
@@ -178,7 +178,12 @@ export default async function HomePage({
         </div>
 
         {/* Attribution channels (UTM-based, paid vs organic) */}
-        <AttributionChannels data={attribution} />
+        <AcquisitionChannels
+          referrerCounts={attribution.referrers}
+          channelCounts={attribution.channels}
+          sourceCounts={attribution.sources}
+          totalVisitors={attribution.totalVisitors}
+        />
 
         {/* Top Performing Sites + Top Countries + Top Devices + Leads */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
