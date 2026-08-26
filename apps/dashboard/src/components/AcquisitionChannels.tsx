@@ -14,31 +14,49 @@ interface Channel {
 
 const CHANNEL_META: Record<string, { description: string; bar: string; badge: string; dot: string }> = {
   'Organic Search': {
-    description: 'Visitors who found the store through Google or other search engines without clicking an ad.',
+    description: 'Visitors who found the store through Google or another search engine without clicking an ad.',
     bar: '#34d399',
     badge: 'text-emerald-400 bg-emerald-400/10 border-emerald-400/20',
     dot: 'bg-emerald-400',
   },
   'Paid Search': {
-    description: 'Visitors who clicked a paid ad on Google or Bing.',
+    description: 'Visitors who clicked a paid search ad on Google or Bing. Identified by the gclid or msclkid on the link, or by utm_medium=cpc.',
     bar: '#facc15',
     badge: 'text-yellow-400 bg-yellow-400/10 border-yellow-400/20',
     dot: 'bg-yellow-400',
   },
+  'Paid Shopping': {
+    description: 'Visitors who clicked a Google Shopping or Performance Max ad. Identified by utm_medium=shopping on the campaign.',
+    bar: '#fb7185',
+    badge: 'text-rose-400 bg-rose-400/10 border-rose-400/20',
+    dot: 'bg-rose-400',
+  },
+  'Organic Shopping': {
+    description: 'Visitors who clicked a free product listing in the Shopping tab or another Google product surface. Fed by the Merchant Center feed, not by an ad.',
+    bar: '#2dd4bf',
+    badge: 'text-teal-400 bg-teal-400/10 border-teal-400/20',
+    dot: 'bg-teal-400',
+  },
+  'Business Profile': {
+    description: 'Visitors who clicked through from the store’s Google Business Profile, in either Google Search or Google Maps. The two cannot be separated — they share one website link.',
+    bar: '#818cf8',
+    badge: 'text-indigo-400 bg-indigo-400/10 border-indigo-400/20',
+    dot: 'bg-indigo-400',
+  },
   'Organic Social': {
-    description: 'Visitors who came from Facebook, Instagram, TikTok or other social platforms without clicking an ad.',
+    description: 'Visitors who came from Facebook, Instagram, TikTok or another social platform without clicking an ad.',
     bar: '#38bdf8',
     badge: 'text-sky-400 bg-sky-400/10 border-sky-400/20',
     dot: 'bg-sky-400',
   },
   'Paid Social': {
-    description: 'Visitors who clicked a paid ad on Facebook, Instagram, or TikTok.',
+    description: 'Visitors who clicked a paid ad on TikTok, Facebook, Instagram or another social platform.',
     bar: '#a78bfa',
     badge: 'text-violet-400 bg-violet-400/10 border-violet-400/20',
     dot: 'bg-violet-400',
   },
   'Direct': {
-    description: 'Visitors who typed the URL directly into their browser or came from a bookmark.',
+    description: 'Visitors who typed the URL directly, used a bookmark, or arrived from an app that strips the referrer.',
     bar: '#94a3b8',
     badge: 'text-slate-400 bg-slate-400/10 border-slate-400/20',
     dot: 'bg-slate-400',
@@ -57,6 +75,26 @@ const CHANNEL_META: Record<string, { description: string; bar: string; badge: st
   },
 };
 
+function meta(name: string) {
+  return {
+    description: CHANNEL_META[name]?.description ?? '',
+    bar: CHANNEL_META[name]?.bar ?? '#94a3b8',
+    badge: CHANNEL_META[name]?.badge ?? 'text-slate-400 bg-slate-400/10 border-slate-400/20',
+    dot: CHANNEL_META[name]?.dot ?? 'bg-slate-400',
+  };
+}
+
+function toSourceList(sources: Record<string, number>) {
+  return Object.entries(sources)
+    .map(([domain, visitors]) => ({ domain, visitors }))
+    .sort((a, b) => b.visitors - a.visitors);
+}
+
+/**
+ * Legacy classifier, used only for days aggregated before attribution shipped.
+ * It can only ever see the referrer host, so every Google surface collapses into
+ * Organic Search — which is exactly the gap the tagged data closes.
+ */
 function classifyDomain(domain: string): string {
   const d = domain.toLowerCase();
   if (/google\.|bing\.com|duckduckgo\.com|yahoo\.com|baidu\.com|yandex\.|ecosia\.org|odiasearch\.com/.test(d)) return 'Organic Search';
@@ -65,7 +103,27 @@ function classifyDomain(domain: string): string {
   return 'Referral';
 }
 
-function buildChannels(referrerCounts: Record<string, number>, totalVisitors: number): Channel[] {
+/** Channels resolved at ingest — visitors are already credited to one channel each. */
+function buildFromChannels(
+  channelCounts: Record<string, number>,
+  sourceCounts: Record<string, Record<string, number>>,
+): Channel[] {
+  return Object.entries(channelCounts)
+    .filter(([, visitors]) => visitors > 0)
+    .map(([name, visitors]) => ({
+      name,
+      ...meta(name),
+      visitors,
+      sources: toSourceList(sourceCounts[name] ?? {}),
+    }))
+    .sort((a, b) => b.visitors - a.visitors);
+}
+
+/**
+ * Referrer-host fallback for historical days. Direct is inferred by subtraction
+ * here, because an untagged pageview with no referrer leaves no positive trace.
+ */
+function buildFromReferrers(referrerCounts: Record<string, number>, totalVisitors: number): Channel[] {
   const channelMap: Record<string, { visitors: number; sources: Record<string, number> }> = {};
 
   for (const [domain, count] of Object.entries(referrerCounts)) {
@@ -84,14 +142,9 @@ function buildChannels(referrerCounts: Record<string, number>, totalVisitors: nu
   return Object.entries(channelMap)
     .map(([name, data]) => ({
       name,
-      description: CHANNEL_META[name]?.description ?? '',
-      bar: CHANNEL_META[name]?.bar ?? '#94a3b8',
-      badge: CHANNEL_META[name]?.badge ?? 'text-slate-400 bg-slate-400/10 border-slate-400/20',
-      dot: CHANNEL_META[name]?.dot ?? 'bg-slate-400',
+      ...meta(name),
       visitors: data.visitors,
-      sources: Object.entries(data.sources)
-        .map(([domain, visitors]) => ({ domain, visitors }))
-        .sort((a, b) => b.visitors - a.visitors),
+      sources: toSourceList(data.sources),
     }))
     .sort((a, b) => b.visitors - a.visitors);
 }
@@ -125,16 +178,30 @@ function Tooltip({ text }: { text: string }) {
 
 export function AcquisitionChannels({
   referrerCounts,
+  channelCounts = {},
+  sourceCounts = {},
   totalVisitors,
 }: {
   referrerCounts: Record<string, number>;
+  channelCounts?: Record<string, number>;
+  sourceCounts?: Record<string, Record<string, number>>;
   totalVisitors: number;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
-  const channels = buildChannels(referrerCounts, totalVisitors);
+
+  // Days aggregated before attribution shipped have no channel data; fall back to
+  // the referrer host so history still renders rather than showing an empty panel.
+  const attributed = Object.keys(channelCounts).length > 0;
+  const channels = attributed
+    ? buildFromChannels(channelCounts, sourceCounts)
+    : buildFromReferrers(referrerCounts, totalVisitors);
 
   if (channels.length === 0) return null;
 
+  // With real channels every visitor is counted exactly once, so the channel
+  // total is the honest denominator; the fallback has to lean on totalVisitors.
+  const channelTotal = channels.reduce((s, c) => s + c.visitors, 0);
+  const denominator = attributed ? channelTotal : Math.max(totalVisitors, channelTotal);
   const maxVisitors = channels[0]?.visitors ?? 1;
 
   return (
@@ -146,7 +213,10 @@ export function AcquisitionChannels({
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-semibold text-[var(--c-text)]">Acquisition Channels</h3>
           </div>
-          <p className="text-xs text-[var(--c-text-2)] font-mono mt-0.5">{channels.length} channels · {totalVisitors.toLocaleString()} total visitors</p>
+          <p className="text-xs text-[var(--c-text-2)] font-mono mt-0.5">
+            {channels.length} channels · {denominator.toLocaleString()} visitors
+            {!attributed && ' · referrer only'}
+          </p>
         </div>
       </div>
 
@@ -154,7 +224,7 @@ export function AcquisitionChannels({
       <div className="px-5 pt-4 pb-3">
         <div className="flex rounded-full overflow-hidden h-2 gap-px">
           {channels.map(ch => {
-            const pct = totalVisitors > 0 ? (ch.visitors / totalVisitors) * 100 : 0;
+            const pct = denominator > 0 ? (ch.visitors / denominator) * 100 : 0;
             return (
               <div
                 key={ch.name}
@@ -178,7 +248,7 @@ export function AcquisitionChannels({
       {/* Channel rows */}
       <div className="divide-y divide-[var(--c-border)] border-t border-[var(--c-border)] mt-1">
         {channels.map(ch => {
-          const pct = totalVisitors > 0 ? Math.round((ch.visitors / totalVisitors) * 100) : 0;
+          const pct = denominator > 0 ? Math.round((ch.visitors / denominator) * 100) : 0;
           const barWidth = maxVisitors > 0 ? (ch.visitors / maxVisitors) * 100 : 0;
           const isOpen = expanded === ch.name;
           return (
@@ -225,7 +295,7 @@ export function AcquisitionChannels({
                 <div className="bg-[var(--c-deep)] border-t border-[var(--c-border)]">
                   {ch.sources.length === 0 ? (
                     <div className="px-7 py-3 flex items-center gap-2">
-                      <span className="text-xs font-mono text-[var(--c-text-3)]">No referrer — direct visit or bookmark</span>
+                      <span className="text-xs font-mono text-[var(--c-text-3)]">No source recorded — direct visit, bookmark, or an app that strips the referrer</span>
                     </div>
                   ) : (
                     ch.sources.map(src => {

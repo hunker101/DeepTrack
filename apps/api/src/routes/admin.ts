@@ -4,6 +4,7 @@ import { sites, leads } from '@deep2k/db';
 import { and, eq, gte, lte, sql } from 'drizzle-orm';
 import { runAggregation } from '../jobs/aggregate.js';
 import { createPartitions } from '../jobs/createPartitions.js';
+import { backfillAttribution, countUnattributed } from '../jobs/backfillAttribution.js';
 import { flush } from '../queues/index.js';
 import { sendDiscordReport } from '../jobs/discordReport.js';
 import { pushSiteToKV } from '../lib/cloudflare.js';
@@ -78,6 +79,48 @@ export function adminRouter(db: Db): Router {
     try {
       await db.execute(sql`ALTER TABLE sites ADD COLUMN IF NOT EXISTS first_party_subdomain text`);
       res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  // One-time migration: attribution columns on events + daily_stats.
+  router.post('/admin/migrate-attribution', async (_req: Request, res: Response) => {
+    try {
+      for (const column of [
+        'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content',
+        'click_id', 'click_source', 'referrer_host', 'referrer_path', 'channel',
+      ]) {
+        await db.execute(sql.raw(`ALTER TABLE events ADD COLUMN IF NOT EXISTS ${column} text`));
+      }
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS events_site_channel_time ON events (site_id, channel, "timestamp")`);
+      await db.execute(sql`ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS top_channels jsonb NOT NULL DEFAULT '{}'`);
+      await db.execute(sql`ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS top_campaigns jsonb NOT NULL DEFAULT '{}'`);
+      await db.execute(sql`ALTER TABLE daily_stats ADD COLUMN IF NOT EXISTS top_sources jsonb NOT NULL DEFAULT '{}'`);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  // Re-parse events written before the attribution parser existed. Idempotent and
+  // resumable — call until the response reports done: true.
+  router.post('/admin/backfill-attribution', async (req: Request, res: Response) => {
+    try {
+      const limit = Math.min(Number(req.query.limit ?? 50_000) || 50_000, 500_000);
+      const result = await backfillAttribution(db, limit);
+      const remaining = result.done ? 0 : await countUnattributed(db);
+      res.json({ ok: true, ...result, remaining });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  // How much of the event history still lacks attribution.
+  router.get('/admin/attribution-status', async (_req: Request, res: Response) => {
+    try {
+      const remaining = await countUnattributed(db);
+      res.json({ ok: true, remaining });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err) });
     }

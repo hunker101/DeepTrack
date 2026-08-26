@@ -7,6 +7,7 @@ import { EnableFirstPartyButton } from '@/components/EnableFirstPartyButton';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import type { DailyStatRow, SiteRow } from '@/lib/api';
 import { AcquisitionChannels } from '@/components/AcquisitionChannels';
+import { TopCampaigns } from '@/components/TopCampaigns';
 
 const PERIODS = [
   { key: 'today', label: 'Today' },
@@ -49,6 +50,25 @@ export default async function SitePage({
   }, {});
   const referrerCounts = stats.reduce<Record<string, number>>((acc, r) => {
     for (const [k, v] of Object.entries(r.topReferrers ?? {})) acc[k] = (acc[k] ?? 0) + v;
+    return acc;
+  }, {});
+  // Channels are per-day visitor counts; summing across days counts a returning
+  // visitor once per day, which matches how uniqueVisitors is totalled above.
+  const channelCounts = stats.reduce<Record<string, number>>((acc, r) => {
+    for (const [k, v] of Object.entries(r.topChannels ?? {})) acc[k] = (acc[k] ?? 0) + v;
+    return acc;
+  }, {});
+  const sourceCounts = stats.reduce<Record<string, Record<string, number>>>((acc, r) => {
+    for (const [channel, sources] of Object.entries(r.topSources ?? {})) {
+      acc[channel] ??= {};
+      for (const [src, v] of Object.entries(sources ?? {})) {
+        acc[channel]![src] = (acc[channel]![src] ?? 0) + v;
+      }
+    }
+    return acc;
+  }, {});
+  const campaignCounts = stats.reduce<Record<string, number>>((acc, r) => {
+    for (const [k, v] of Object.entries(r.topCampaigns ?? {})) acc[k] = (acc[k] ?? 0) + v;
     return acc;
   }, {});
 
@@ -225,7 +245,14 @@ export default async function SitePage({
         </div>
 
         {/* Acquisition channels mockup */}
-        <AcquisitionChannels referrerCounts={referrerCounts} totalVisitors={totalVisitors} />
+        <AcquisitionChannels
+          referrerCounts={referrerCounts}
+          channelCounts={channelCounts}
+          sourceCounts={sourceCounts}
+          totalVisitors={totalVisitors}
+        />
+
+        <TopCampaigns campaignCounts={campaignCounts} />
 
         {/* Device breakdown — full width */}
         <div className="bg-[var(--c-card)] border border-[var(--c-border)] rounded-xl overflow-hidden">
