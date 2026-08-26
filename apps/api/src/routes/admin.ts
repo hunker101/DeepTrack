@@ -4,7 +4,7 @@ import { sites, leads } from '@deep2k/db';
 import { and, eq, gte, lte, sql } from 'drizzle-orm';
 import { runAggregation } from '../jobs/aggregate.js';
 import { createPartitions } from '../jobs/createPartitions.js';
-import { backfillAttribution, countUnattributed } from '../jobs/backfillAttribution.js';
+import { backfillAttribution, clearAttribution, countUnattributed } from '../jobs/backfillAttribution.js';
 import { flush } from '../queues/index.js';
 import { sendDiscordReport } from '../jobs/discordReport.js';
 import { pushSiteToKV } from '../lib/cloudflare.js';
@@ -111,6 +111,26 @@ export function adminRouter(db: Db): Router {
       const result = await backfillAttribution(db, limit);
       const remaining = result.done ? 0 : await countUnattributed(db);
       res.json({ ok: true, ...result, remaining });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  // Re-parse rows that were already classified — use after a classifier change.
+  // Clears `channel`, then /admin/backfill-attribution refills it.
+  router.post('/admin/reclassify-attribution', async (req: Request, res: Response) => {
+    try {
+      const days = req.query.days ? Number(req.query.days) : undefined;
+      if (days !== undefined && (!Number.isFinite(days) || days <= 0)) {
+        res.status(400).json({ ok: false, error: 'days must be a positive number' });
+        return;
+      }
+      const cleared = await clearAttribution(db, days);
+      res.json({
+        ok: true,
+        cleared,
+        next: 'POST /admin/backfill-attribution until done, then POST /admin/aggregate',
+      });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err) });
     }

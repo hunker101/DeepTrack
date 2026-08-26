@@ -76,6 +76,39 @@ describe('paid vs organic elsewhere', () => {
   });
 });
 
+describe('medium values seen in live traffic', () => {
+  // utm_medium=paid is the dominant medium across the store network. It carries no
+  // search-vs-social hint of its own, so the source has to decide.
+  it('reads bare paid on a search source as paid search', () => {
+    expect(channelOf('/?utm_source=google&utm_medium=paid&utm_campaign=x')).toBe('Paid Search');
+  });
+
+  it('reads bare paid on a social source as paid social', () => {
+    expect(channelOf('/?utm_source=tiktok&utm_medium=paid&utm_campaign=x')).toBe('Paid Social');
+  });
+
+  it('reads bare paid with no source but a paid click ID via the click ID', () => {
+    expect(channelOf('/?utm_medium=paid&ttclid=abc')).toBe('Paid Social');
+  });
+
+  it('reads the other ad-platform medium spellings', () => {
+    for (const medium of ['ads', 'ad', 'adwords', 'googleads', 'google-ads', 'google_ads']) {
+      expect(channelOf(`/?utm_source=google&utm_medium=${medium}`)).toBe('Paid Search');
+    }
+  });
+
+  it('still resolves an ad-group name in the medium slot via the click ID', () => {
+    // Some campaigns put the ad group name in utm_medium, which says nothing on
+    // its own — the network's own click ID is what saves the classification.
+    expect(channelOf('/?utm_source=tiktok&utm_medium=Ad+group+20260712084731&ttclid=abc')).toBe('Paid Social');
+    expect(channelOf('/?utm_medium=Ad+group+20260712084731&gclid=abc')).toBe('Paid Search');
+  });
+
+  it('does not mistake an arbitrary hostname in the medium slot for a channel', () => {
+    expect(channelOf('/?utm_medium=Scamadviser.com', 'https://scamadviser.com/')).toBe('Referral');
+  });
+});
+
 describe('untagged referrers', () => {
   it('classifies search engines', () => {
     expect(channelOf('/', 'https://duckduckgo.com/')).toBe('Organic Search');

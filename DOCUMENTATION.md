@@ -113,6 +113,7 @@ All require `Authorization: Bearer <ADMIN_TOKEN>` header.
 | `/admin/migrate-attribution` | POST | Add attribution columns (one-time) |
 | `/admin/backfill-attribution` | POST | Re-parse pre-attribution events. `?limit=` (default 50k). Call until `done: true` |
 | `/admin/attribution-status` | GET | Count of events still lacking attribution |
+| `/admin/reclassify-attribution` | POST | Clear `channel` so the backfill re-parses already-classified rows. `?days=` to scope. Use after a classifier change |
 
 ---
 
@@ -170,6 +171,30 @@ each visitor counts once rather than once per pageview.
 
 Days aggregated before this shipped have empty `top_channels`; the dashboard falls
 back to referrer-host classification for those so history still renders.
+
+**After changing the classifier.** The backfill only touches rows where
+`channel IS NULL`, so a rule change never reaches rows already classified under the
+old logic. To re-apply:
+
+1. `POST /admin/reclassify-attribution` (optionally `?days=90`)
+2. `POST /admin/backfill-attribution` until `done: true`
+3. `POST /admin/aggregate?hours=2160`
+
+Between steps 1 and 2 the affected days roll up with empty `top_channels`, so run
+them back to back.
+
+**Adding a `utm_medium` value.** Check what is actually arriving before assuming a
+medium is handled:
+
+```sql
+SELECT COALESCE(utm_medium, '(none)') AS medium, COUNT(*) AS pageviews
+FROM events
+WHERE received_at > now() - interval '30 days'
+GROUP BY 1 ORDER BY 2 DESC;
+```
+
+Anything in that list not covered by the sets in `attribution.ts` falls through to
+the source or referrer, which usually means it lands in Organic Search or Referral.
 
 ---
 
