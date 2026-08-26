@@ -11,10 +11,13 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "echo \"no tests in @deep2k/shared\"",
+    "test": "vitest run",
     "lint": "echo \"no lint in @deep2k/shared\""
   },
   "dependencies": {
     "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.5"
   }
 }

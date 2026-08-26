@@ -57,16 +57,30 @@ export const events = pgTable(
     id: bigserial('id', { mode: 'bigint' }).notNull(),
     siteId: uuid('site_id').notNull(),
     visitorId: text('visitor_id').notNull(),
+    // Tracking params (utm_*, gclid, …) are stripped from `path` at ingest and
+    // stored in the columns below, so one page rolls up as one page.
     path: text('path'),
     referrer: text('referrer'),
     country: text('country'),
     device: text('device'),
+    utmSource: text('utm_source'),
+    utmMedium: text('utm_medium'),
+    utmCampaign: text('utm_campaign'),
+    utmTerm: text('utm_term'),
+    utmContent: text('utm_content'),
+    clickId: text('click_id'),
+    clickSource: text('click_source'),
+    referrerHost: text('referrer_host'),
+    referrerPath: text('referrer_path'),
+    // Resolved by classifyChannel() in @deep2k/shared at ingest time.
+    channel: text('channel'),
     timestamp: timestamp('timestamp', { withTimezone: true }).notNull(),
     receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
     siteTime: index('events_site_time').on(t.siteId, t.timestamp),
     sitePathTime: index('events_site_path_time').on(t.siteId, t.path, t.timestamp),
+    siteChannelTime: index('events_site_channel_time').on(t.siteId, t.channel, t.timestamp),
   }),
 );
 
@@ -83,6 +97,12 @@ export const dailyStats = pgTable(
     devices: jsonb('devices').notNull().default({}),
     topPaths: jsonb('top_paths').notNull().default({}),
     topReferrers: jsonb('top_referrers').notNull().default({}),
+    // Attribution rollups. Each counts visitors by their FIRST event of the day,
+    // so a visitor is credited to one channel rather than to every page they hit.
+    topChannels: jsonb('top_channels').notNull().default({}),
+    topCampaigns: jsonb('top_campaigns').notNull().default({}),
+    // Nested: { channel: { "source / medium": visitors } }
+    topSources: jsonb('top_sources').notNull().default({}),
     bouncedVisitors: integer('bounced_visitors').notNull().default(0),
   },
   (t) => ({

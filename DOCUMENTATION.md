@@ -110,6 +110,91 @@ All require `Authorization: Bearer <ADMIN_TOKEN>` header.
 | `/admin/fix-collisions` | POST | Fix duplicate endpoint path conflicts |
 | `/admin/rotation-status` | GET | Check days since last script rotation |
 | `/admin/flush` | POST | Flush in-memory event buffer to DB |
+| `/admin/migrate-attribution` | POST | Add attribution columns (one-time) |
+| `/admin/backfill-attribution` | POST | Re-parse pre-attribution events. `?limit=` (default 50k). Call until `done: true` |
+| `/admin/attribution-status` | GET | Count of events still lacking attribution |
+| `/admin/reclassify-attribution` | POST | Clear `channel` so the backfill re-parses already-classified rows. `?days=` to scope. Use after a classifier change |
+
+---
+
+## Traffic Source Attribution
+
+Every Google surface — organic search, Ads, Shopping, Maps, Business Profile — sends
+the same `google.com` referrer, so the referrer alone cannot tell them apart. The
+tracker already sends `location.pathname + location.search`, so the campaign
+parameters were arriving all along; they are now extracted at ingest.
+
+**How a pageview is resolved**, strongest signal first:
+
+1. **Our own `utm_medium`** — set deliberately per surface, so it is trusted first
+2. **Ad-network click IDs** — `gclid`, `msclkid`, `ttclid` are appended by the network and cannot be faked by a referrer
+3. **A tagged `utm_source`** with no medium we recognise
+4. **The referrer host** — the only signal for untagged traffic
+
+`fbclid` and `twclid` are deliberately *not* treated as paid: Facebook and Twitter
+append them to organic links too. They identify the network, not the ad spend.
+
+**Channels:** Paid Search · Paid Shopping · Paid Social · Organic Search ·
+Organic Shopping · Organic Social · Business Profile · Email · Referral · Direct
+
+**Where the tagging is set** (once per store):
+
+| Surface | `utm_medium` | Set in |
+|---|---|---|
+| Business Profile link | `gbp` | Business Profile → website field |
+| Business Profile posts | `gbp_post` | Per post button URL |
+| Paid search | `cpc` | Google Ads → account final URL suffix |
+| Shopping & PMax | `shopping` | Google Ads → campaign final URL suffix |
+| Free product listings | `free_shopping` | Merchant Center → attribute rule on `link` |
+| Organic search | — | Untaggable; inferred once everything else is labelled |
+
+Google Search and Google Maps clicks share one Website field on the Business
+Profile, so they cannot be separated. `Business Profile` means "the profile", not
+"Maps".
+
+**Storage.** Parsed fields live on `events` (`utm_*`, `click_id`, `click_source`,
+`referrer_host`, `referrer_path`, `channel`). Tracking params are stripped from
+`path`, so `/products/x` no longer fragments across its utm variants; genuine
+params like `?variant=` are preserved. Self-referrals are dropped, so a store
+never appears as its own top referrer.
+
+The daily rollup writes `top_channels`, `top_campaigns` and `top_sources` to
+`daily_stats`. All three credit a visitor to their **first event of the day**, so
+each visitor counts once rather than once per pageview.
+
+**Rollout order:**
+
+1. `POST /admin/migrate-attribution`
+2. Deploy the worker (new events classify from this point)
+3. `POST /admin/backfill-attribution` repeatedly until `done: true`
+4. `POST /admin/aggregate?hours=2160` to rebuild the 90-day rollups
+
+Days aggregated before this shipped have empty `top_channels`; the dashboard falls
+back to referrer-host classification for those so history still renders.
+
+**After changing the classifier.** The backfill only touches rows where
+`channel IS NULL`, so a rule change never reaches rows already classified under the
+old logic. To re-apply:
+
+1. `POST /admin/reclassify-attribution` (optionally `?days=90`)
+2. `POST /admin/backfill-attribution` until `done: true`
+3. `POST /admin/aggregate?hours=2160`
+
+Between steps 1 and 2 the affected days roll up with empty `top_channels`, so run
+them back to back.
+
+**Adding a `utm_medium` value.** Check what is actually arriving before assuming a
+medium is handled:
+
+```sql
+SELECT COALESCE(utm_medium, '(none)') AS medium, COUNT(*) AS pageviews
+FROM events
+WHERE received_at > now() - interval '30 days'
+GROUP BY 1 ORDER BY 2 DESC;
+```
+
+Anything in that list not covered by the sets in `attribution.ts` falls through to
+the source or referrer, which usually means it lands in Organic Search or Referral.
 
 ---
 

@@ -30,6 +30,11 @@ export interface DailyStatRow {
   countries: Record<string, number>;
   devices: Record<string, number>;
   topReferrers: Record<string, number>;
+  /** Visitors per acquisition channel, credited to their first event of the day. */
+  topChannels: Record<string, number>;
+  topCampaigns: Record<string, number>;
+  /** Sources nested under the channel they fed: { channel: { source: visitors } } */
+  topSources: Record<string, Record<string, number>>;
   bouncedVisitors: number;
 }
 

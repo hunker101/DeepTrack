@@ -1,6 +1,7 @@
 import {
   BrowserEventPayloadSchema,
   MAX_PAYLOAD_BYTES,
+  parseAttribution,
   type IngestEvent,
 } from '@deep2k/shared';
 import { hashVisitor } from './hash.js';
@@ -130,14 +131,31 @@ export default {
 
     const dailySalt = (env.SALT_KV ? await env.SALT_KV.get('current_salt') : null) ?? env.DAILY_SALT;
     const visitor_id = await hashVisitor(ip, ua, dailySalt, site.id);
+
+    // Resolve the traffic source here rather than at rollup time: the campaign
+    // params live in the query string, which is stripped from `path` on the way
+    // through, and `data.h` (the site's own host) is only available at this point
+    // to recognise self-referrals.
+    const attribution = parseAttribution(data.p, data.r, data.h);
+
     const event: IngestEvent = {
       site_id: site.id,
       visitor_id,
-      path: data.p,
+      path: attribution.path,
       referrer: data.r,
       country,
       device: detectDevice(ua),
       timestamp: data.t,
+      utm_source: attribution.utmSource,
+      utm_medium: attribution.utmMedium,
+      utm_campaign: attribution.utmCampaign,
+      utm_term: attribution.utmTerm,
+      utm_content: attribution.utmContent,
+      click_id: attribution.clickId,
+      click_source: attribution.clickSource,
+      referrer_host: attribution.referrerHost,
+      referrer_path: attribution.referrerPath,
+      channel: attribution.channel,
     };
 
     const resolvedSite = site;
