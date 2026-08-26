@@ -1,0 +1,157 @@
+{%- comment -%}
+  ORDER-LEVEL ATTRIBUTION CAPTURE — Deep2K wired version
+  ---------------------------------------------------------------
+  This is the boss's order-attribution-capture.liquid with the Deep2K sync
+  section corrected to match how Deep2K actually works:
+
+    1. It POSTs to a PER-STORE endpoint keyed by the Deep2K site UUID
+       (/api/sites/<id>/attribution), the same model as Deep2K's tracker
+       and lead endpoints — NOT a generic /api/attribution + shop lookup,
+       which would fail for stores saved under a custom domain.
+    2. It sends NO API key. This runs in the browser, so any key here would
+       be public anyway; Deep2K identifies the store by the UUID in the URL.
+
+  BEFORE INSTALLING — replace the placeholder below with THIS store's Deep2K
+  site id (find it in the Deep2K dashboard → the site's detail page URL):
+
+      __DEEP2K_SITE_ID__
+
+  Install: Online Store → Themes → Edit code → theme.liquid, paste right
+  before </head>. Everything above the Deep2K section is unchanged from the
+  original and still writes attribution into the Shopify cart/order.
+{%- endcomment -%}
+
+<script>
+(function () {
+  var COOKIE_NAME = "order_attribution_v1";
+  var COOKIE_DAYS = 30;
+
+  // Deep2K site UUID for THIS store. Replace before going live.
+  var DEEP2K_SITE_ID = "__DEEP2K_SITE_ID__";
+  var DEEP2K_BASE = "https://deep2k.onrender.com";
+
+  function getCookie(name) {
+    var match = document.cookie.match(new RegExp("(^| )" + name + "=([^;]+)"));
+    return match ? decodeURIComponent(match[2]) : null;
+  }
+
+  function setCookie(name, value, days) {
+    var expires = new Date();
+    expires.setTime(expires.getTime() + days * 24 * 60 * 60 * 1000);
+    document.cookie =
+      name + "=" + encodeURIComponent(value) +
+      ";expires=" + expires.toUTCString() +
+      ";path=/;SameSite=Lax";
+  }
+
+  function getQueryParam(name) {
+    var params = new URLSearchParams(window.location.search);
+    return params.get(name);
+  }
+
+  function buildAttributionFromCurrentPage() {
+    var utmSource = getQueryParam("utm_source");
+    var utmMedium = getQueryParam("utm_medium");
+    var utmCampaign = getQueryParam("utm_campaign");
+    var referrer = document.referrer || "";
+
+    if (!utmSource && !utmMedium && !utmCampaign && !referrer) {
+      return null;
+    }
+
+    var source = utmSource || (referrer ? new URL(referrer).hostname : "direct");
+    var medium = utmMedium || (referrer ? "referral" : "none");
+
+    return {
+      source: source,
+      medium: medium,
+      campaign: utmCampaign || "",
+      referrer_url: referrer || "",
+      landing_page: window.location.href,
+      captured_at: new Date().toISOString()
+    };
+  }
+
+  function pushToCartAttributes(attribution) {
+    var attributes = {
+      "Attribution Source": attribution.source,
+      "Attribution Medium": attribution.medium,
+      "Attribution Campaign": attribution.campaign,
+      "Attribution Referrer URL": attribution.referrer_url,
+      "Attribution Landing Page": attribution.landing_page,
+      "Attribution Captured At": attribution.captured_at
+    };
+
+    fetch("/cart/update.js", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ attributes: attributes })
+    }).catch(function (err) {
+      console.warn("Attribution cart sync failed:", err);
+    });
+  }
+
+  // ---------------------------------------------------------------
+  // DEEP2K SYNC (corrected)
+  // ---------------------------------------------------------------
+  function pushToDeep2k(attribution) {
+    // Not wired for this store yet — skip silently so nothing breaks.
+    if (DEEP2K_SITE_ID.indexOf("__DEEP2K_SITE_ID__") !== -1) {
+      return;
+    }
+
+    fetch(DEEP2K_BASE + "/api/sites/" + DEEP2K_SITE_ID + "/attribution", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        shop: window.Shopify && window.Shopify.shop ? window.Shopify.shop : window.location.hostname,
+        source: attribution.source,
+        medium: attribution.medium,
+        campaign: attribution.campaign,
+        referrer_url: attribution.referrer_url,
+        landing_page: attribution.landing_page,
+        captured_at: attribution.captured_at
+      }),
+      keepalive: true
+    }).catch(function (err) {
+      console.warn("Deep2K sync failed:", err);
+    });
+  }
+
+  // --- Main logic (unchanged from original) ---
+  var existing = getCookie(COOKIE_NAME);
+  var freshAttribution = buildAttributionFromCurrentPage();
+
+  if (!existing && freshAttribution) {
+    setCookie(COOKIE_NAME, JSON.stringify(freshAttribution), COOKIE_DAYS);
+    pushToCartAttributes(freshAttribution);
+    pushToDeep2k(freshAttribution);
+  } else if (existing) {
+    try {
+      pushToCartAttributes(JSON.parse(existing));
+    } catch (e) {
+      if (freshAttribution) {
+        setCookie(COOKIE_NAME, JSON.stringify(freshAttribution), COOKIE_DAYS);
+        pushToCartAttributes(freshAttribution);
+        pushToDeep2k(freshAttribution);
+      }
+    }
+  } else if (freshAttribution) {
+    setCookie(COOKIE_NAME, JSON.stringify(freshAttribution), COOKIE_DAYS);
+    pushToCartAttributes(freshAttribution);
+    pushToDeep2k(freshAttribution);
+  } else {
+    var direct = {
+      source: "direct",
+      medium: "none",
+      campaign: "",
+      referrer_url: "",
+      landing_page: window.location.href,
+      captured_at: new Date().toISOString()
+    };
+    setCookie(COOKIE_NAME, JSON.stringify(direct), COOKIE_DAYS);
+    pushToCartAttributes(direct);
+    pushToDeep2k(direct);
+  }
+})();
+</script>
