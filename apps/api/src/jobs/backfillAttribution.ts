@@ -128,6 +128,31 @@ export async function backfillAttribution(db: Db, limit = 50_000): Promise<Backf
   return { scanned, updated, done: false };
 }
 
+/**
+ * Clears `channel` so the backfill re-parses rows it has already classified.
+ *
+ * The backfill deliberately only touches `channel IS NULL`, which makes it
+ * resumable but also means a classifier fix never reaches rows classified under
+ * the old rules. Run this first, then the backfill, whenever the channel logic
+ * changes — for example when a `utm_medium` value we had not seen before turns
+ * out to be misfiled.
+ *
+ * Between the two, `top_channels` for affected days will roll up empty, so
+ * re-run the aggregation once the backfill reports done.
+ *
+ * @param days Limit to events received in the last N days. Omit for all history.
+ */
+export async function clearAttribution(db: Db, days?: number): Promise<number> {
+  const result = days
+    ? await db.execute(sql`
+        UPDATE events SET channel = NULL
+        WHERE channel IS NOT NULL
+          AND received_at > now() - (${days} || ' days')::interval
+      `)
+    : await db.execute(sql`UPDATE events SET channel = NULL WHERE channel IS NOT NULL`);
+  return result.rowCount ?? 0;
+}
+
 /** Count of events still lacking attribution. Used to report backfill progress. */
 export async function countUnattributed(db: Db): Promise<number> {
   const result = await db.execute(sql`SELECT COUNT(*)::int AS n FROM events WHERE channel IS NULL`);

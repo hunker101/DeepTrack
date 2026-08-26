@@ -98,7 +98,10 @@ const CLICK_IDS: readonly { param: string; source: string; paid: boolean }[] = [
 
 const PAID_SHOPPING_MEDIA = new Set(['shopping', 'paid-shopping', 'paid_shopping', 'pmax', 'performance-max', 'performance_max']);
 const ORGANIC_SHOPPING_MEDIA = new Set(['free_shopping', 'free-shopping', 'freeshopping', 'merchant_center', 'merchant-center', 'free_listing', 'free-listing']);
-const PAID_SEARCH_MEDIA = new Set(['cpc', 'ppc', 'paidsearch', 'paid-search', 'paid_search', 'sem', 'cpv', 'cpa']);
+// Ambiguous paid media. None of these says search or social on its own, so the
+// platformIsSocial check below resolves them from the source or the click ID.
+// `paid` is the dominant medium across the live store network.
+const PAID_SEARCH_MEDIA = new Set(['cpc', 'ppc', 'paidsearch', 'paid-search', 'paid_search', 'sem', 'cpv', 'cpa', 'paid', 'ads', 'ad', 'adwords', 'googleads', 'google-ads', 'google_ads']);
 const PAID_SOCIAL_MEDIA = new Set(['paidsocial', 'paid-social', 'paid_social', 'social-paid', 'social_paid', 'cpm', 'display', 'banner']);
 const ORGANIC_SOCIAL_MEDIA = new Set(['social', 'social-network', 'social_network', 'social-media', 'sm', 'organic-social', 'organic_social']);
 const EMAIL_MEDIA = new Set(['email', 'e-mail', 'e_mail', 'mail', 'newsletter']);
@@ -108,6 +111,11 @@ const REFERRAL_MEDIA = new Set(['referral', 'link', 'affiliate', 'partner']);
 const SEARCH_HOST_RE = /(^|\.)(google\.[a-z.]+|bing\.com|duckduckgo\.com|search\.yahoo\.[a-z.]+|yahoo\.[a-z.]+|baidu\.com|yandex\.[a-z.]+|ecosia\.org|brave\.com|startpage\.com|qwant\.com|search\.marginalia\.nu|lycos\.com|ask\.com|aol\.com|naver\.com|daum\.net|seznam\.cz|search\.brave\.com)$/;
 const SOCIAL_HOST_RE = /(^|\.)(facebook\.com|fb\.com|fb\.me|messenger\.com|instagram\.com|tiktok\.com|pinterest\.[a-z.]+|twitter\.com|x\.com|t\.co|snapchat\.com|linkedin\.com|lnkd\.in|reddit\.com|youtube\.com|youtu\.be|whatsapp\.com|wa\.me|telegram\.org|t\.me|threads\.net|tumblr\.com|vk\.com|discord\.com|quora\.com|nextdoor\.com)$/;
 const EMAIL_HOST_RE = /(^|\.)(mail\.google\.com|gmail\.com|outlook\.[a-z.]+|outlook\.live\.com|mail\.yahoo\.[a-z.]+|hotmail\.com|mail\.[a-z.]+|superhuman\.com|hey\.com|proton\.me|protonmail\.com|zoho\.com|klaviyomail\.com|mailchimp\.com|list-manage\.com|sendgrid\.net)$/;
+
+/** Click-ID networks whose paid traffic is social rather than search. */
+const SOCIAL_CLICK_SOURCES: ReadonlySet<string> = new Set([
+  'tiktok', 'snapchat', 'linkedin', 'reddit', 'facebook', 'twitter', 'google_display',
+]);
 
 const SEARCH_SOURCE_RE = /^(google|bing|duckduckgo|yahoo|baidu|yandex|ecosia|brave|startpage|qwant|naver|daum|seznam|ask)$/;
 const SOCIAL_SOURCE_RE = /^(facebook|fb|meta|instagram|ig|tiktok|pinterest|twitter|x|snapchat|linkedin|reddit|youtube|yt|whatsapp|telegram|threads|tumblr|vk|discord|quora|nextdoor)$/;
@@ -241,6 +249,11 @@ export function classifyChannel(input: ClassifyInput): Channel {
   const medium = norm(input.utmMedium);
   const source = norm(input.utmSource);
   const sourceIsSocial = SOCIAL_SOURCE_RE.test(source);
+  // An ambiguous medium like `paid` or `cpc` needs a platform to resolve to
+  // search or social. A tagged source settles it; failing that, a paid click ID
+  // names the network the click came from.
+  const clickIsSocial = input.clickPaid && SOCIAL_CLICK_SOURCES.has(input.clickSource ?? '');
+  const platformIsSocial = sourceIsSocial || (!source && clickIsSocial);
 
   // 1. Our own tagging.
   if (medium) {
@@ -250,10 +263,10 @@ export function classifyChannel(input: ClassifyInput): Channel {
     if (PAID_SOCIAL_MEDIA.has(medium)) return 'Paid Social';
     // `cpc` on a social source is paid social, not paid search — ad platforms
     // outside Google routinely use cpc as the medium.
-    if (PAID_SEARCH_MEDIA.has(medium)) return sourceIsSocial ? 'Paid Social' : 'Paid Search';
+    if (PAID_SEARCH_MEDIA.has(medium)) return platformIsSocial ? 'Paid Social' : 'Paid Search';
     if (EMAIL_MEDIA.has(medium)) return 'Email';
     if (ORGANIC_SOCIAL_MEDIA.has(medium)) return 'Organic Social';
-    if (ORGANIC_SEARCH_MEDIA.has(medium)) return sourceIsSocial ? 'Organic Social' : 'Organic Search';
+    if (ORGANIC_SEARCH_MEDIA.has(medium)) return platformIsSocial ? 'Organic Social' : 'Organic Search';
     if (REFERRAL_MEDIA.has(medium)) return 'Referral';
     // Unrecognised medium — fall through rather than guess.
   }
