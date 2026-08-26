@@ -81,6 +81,85 @@ export function statsRouter(db: Db): Router {
     }
   });
 
+  // Network-wide acquisition channels — the same daily_stats rollups the per-site
+  // page reads, summed across every site so the home page and the site detail page
+  // tell the same story.
+  router.get('/channels-summary', async (req: Request, res: Response) => {
+    const q = RangeQuery.safeParse(req.query);
+    if (!q.success) { res.status(400).json({ error: 'invalid query' }); return; }
+
+    try {
+      const from = q.data.from ?? null;
+      const to = q.data.to ?? null;
+
+      const result = await db.execute(sql`
+        SELECT
+          COALESCE(SUM(unique_visitors), 0)::int AS total_visitors,
+          -- Channel visitor counts, summed across sites. Each site already credits
+          -- a visitor to one channel per day, so summing keeps that property.
+          COALESCE((
+            SELECT jsonb_object_agg(channel, n)
+            FROM (
+              SELECT c.key AS channel, SUM((c.value)::int)::int AS n
+              FROM daily_stats d2, jsonb_each(d2.top_channels) c
+              WHERE (${from}::date IS NULL OR d2.date >= ${from}::date)
+                AND (${to}::date IS NULL OR d2.date <= ${to}::date)
+              GROUP BY c.key
+            ) t
+          ), '{}'::jsonb) AS channels,
+          -- Sources stay nested under their channel: { channel: { source: visitors } }
+          COALESCE((
+            SELECT jsonb_object_agg(channel, srcs)
+            FROM (
+              SELECT channel, jsonb_object_agg(src, n) AS srcs
+              FROM (
+                SELECT c.key AS channel, x.key AS src, SUM((x.value)::int)::int AS n
+                FROM daily_stats d3,
+                     jsonb_each(d3.top_sources) c,
+                     jsonb_each(c.value) x
+                WHERE (${from}::date IS NULL OR d3.date >= ${from}::date)
+                  AND (${to}::date IS NULL OR d3.date <= ${to}::date)
+                GROUP BY c.key, x.key
+              ) per_source
+              GROUP BY channel
+            ) t
+          ), '{}'::jsonb) AS sources,
+          COALESCE((
+            SELECT jsonb_object_agg(host, n)
+            FROM (
+              SELECT r.key AS host, SUM((r.value)::int)::int AS n
+              FROM daily_stats d4, jsonb_each(d4.top_referrers) r
+              WHERE (${from}::date IS NULL OR d4.date >= ${from}::date)
+                AND (${to}::date IS NULL OR d4.date <= ${to}::date)
+              GROUP BY r.key
+              ORDER BY n DESC
+              LIMIT 20
+            ) t
+          ), '{}'::jsonb) AS referrers
+        FROM daily_stats
+        WHERE (${from}::date IS NULL OR date >= ${from}::date)
+          AND (${to}::date IS NULL OR date <= ${to}::date)
+      `);
+
+      const row = result.rows[0] as {
+        total_visitors: number;
+        channels: Record<string, number>;
+        sources: Record<string, Record<string, number>>;
+        referrers: Record<string, number>;
+      } | undefined;
+
+      res.json({
+        totalVisitors: row?.total_visitors ?? 0,
+        channels: row?.channels ?? {},
+        sources: row?.sources ?? {},
+        referrers: row?.referrers ?? {},
+      });
+    } catch (err) {
+      console.error('[channels-summary] db error:', err);
+      res.status(500).json({ error: 'db error' });
+    }
+  });
+
   // Sites list enriched with aggregate stats for the home page table.
   router.get('/sites-summary', async (req: Request, res: Response) => {
     const q = RangeQuery.safeParse(req.query);
