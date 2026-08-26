@@ -163,6 +163,10 @@ importers:
       zod:
         specifier: ^3.23.8
         version: 3.25.76
+    devDependencies:
+      vitest:
+        specifier: ^2.1.5
+        version: 2.1.9(@types/node@20.19.41)
 
   packages/tracker-generator:
     dependencies:

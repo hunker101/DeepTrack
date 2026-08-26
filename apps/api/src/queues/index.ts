@@ -41,6 +41,18 @@ export async function flush(isRetry = false): Promise<void> {
         referrer: e.referrer,
         country: e.country,
         device: e.device,
+        // Null when the event came from a worker still on the previous build;
+        // the attribution backfill fills those in.
+        utmSource: e.utm_source ?? null,
+        utmMedium: e.utm_medium ?? null,
+        utmCampaign: e.utm_campaign ?? null,
+        utmTerm: e.utm_term ?? null,
+        utmContent: e.utm_content ?? null,
+        clickId: e.click_id ?? null,
+        clickSource: e.click_source ?? null,
+        referrerHost: e.referrer_host ?? null,
+        referrerPath: e.referrer_path ?? null,
+        channel: e.channel ?? null,
         timestamp: new Date(e.timestamp),
       })),
     );
